@@ -1,0 +1,29 @@
+{
+  "method": "Reconstructed with lab.synth_timeline(seed), without burn benchmark",
+  "source": "lab.py",
+  "rules_source": "results/alerts.json",
+  "alerts_sha256": "a98ee7821f7982d114c5a8cfb7a5433b68071153ea7d974de55fd9d0a3daebf5",
+  "seed": 25,
+  "start_min": 7800,
+  "end_min": 7860,
+  "incident_requests": 17546,
+  "incident_errors": 4385,
+  "incident_error_rate": 0.24991451042972757,
+  "total_requests": 9378150,
+  "background_ratio": 0.001,
+  "availability": 0.99,
+  "budget_consumed": 0.04657052830249032,
+  "first_hits": {
+    "page-fast": {
+      "minute": 7834,
+      "long_burn": 14.587525150905421,
+      "short_burn": 26.607989167230848
+    },
+    "page-slow": {
+      "minute": 7853,
+      "long_burn": 6.030293941211752,
+      "short_burn": 24.839080459770095
+    },
+    "ticket-chronic": null
+  }
+}
