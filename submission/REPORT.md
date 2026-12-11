@@ -352,11 +352,232 @@ Giải pháp Redis kết hợp Lua và token-based quota giúp duy trì giới h
 
 ## Phần D: Capacity, đầu gối, Little's law
 
-**D1.** Đầu gối trước và sau, goodput theo offered: _(điền)_
+**D1.** Đầu gối trước và sau, goodput theo offered:
 
-**D2.** Kiểm Little's law: _(điền)_
+Ramp benchmark được thực hiện trên hai policy:
 
-**D3.** Số replica cho 60 req/s và giả định: _(điền)_
+- Starter Policy: policy nguyên bản trước khi triển khai Phần B và C, được trích xuất từ commit `0ea9233`. SHA-256 đã được xác minh khớp với starter policy sử dụng trong Phần B.
+- Improved Policy: policy sau khi triển khai Retry, Backoff, Circuit Breaker, Fallback, Token Bucket và Load Shedding.
+
+Ramp sử dụng Poisson open-loop workload, mỗi bậc tải kéo dài 6 giây, chia đều tốc độ kỳ vọng cho ba tenant `shop`, `bank` và `batch`. Mỗi request yêu cầu 32 output tokens.
+
+Harness tính Goodput theo công thức:
+
+`goodput_rps = round(good_rate × requests / 6, 2)`
+
+Nguồn: [Ramp workload](../lab.py#L239), [Output tokens](../lab.py#L81).
+
+Kết quả so sánh Goodput theo Offered Load:
+
+| Offered Load (req/s) | Starter Goodput (req/s) | Improved Goodput (req/s) | Starter Good Rate | Improved Good Rate |
+| -------------------: | ----------------------: | -----------------------: | ----------------: | -----------------: |
+|                    4 |                    3,50 |                     3,50 |              100% |               100% |
+|                    8 |                    6,33 |                     6,17 |              100% |             97,37% |
+|                   12 |                   11,83 |                    11,33 |              100% |             95,77% |
+|                   16 |                   17,17 |                    14,67 |            98,10% |             83,81% |
+|                   20 |                    7,50 |                    15,50 |            38,79% |             80,17% |
+|                   24 |                    8,17 |                    16,50 |            33,79% |             68,28% |
+|                   28 |                    3,00 |                    16,83 |            10,17% |             57,06% |
+
+Minh chứng:
+
+- [Starter ramp CSV](../results/before/ramp.csv).
+- [Improved ramp CSV](../results/ramp.csv).
+
+Theo định nghĩa của harness, điểm đầu gối
+(`first_step_below_slo_rps`) là bậc offered load đầu tiên
+có Good Rate thấp hơn mục tiêu availability 99%.
+
+| Metric                             | Starter Policy | Improved Policy |
+| ---------------------------------- | -------------: | --------------: |
+| `first_step_below_slo_rps`         |       16 req/s |         8 req/s |
+| `max_goodput_rps`                  |    17,17 req/s |     16,83 req/s |
+| Bậc tải có Goodput cao nhất        |       16 req/s |        28 req/s |
+| Bậc tải cao nhất đã đo còn đạt SLO |       12 req/s |         4 req/s |
+
+Minh chứng:
+
+- [Starter ramp metadata](../results/before/ramp_meta.json).
+- [Improved ramp metadata](../results/ramp_meta.json).
+
+So sánh p95 TTFT:
+
+| Offered Load (req/s) | Starter p95 TTFT | Improved p95 TTFT |
+| -------------------: | ---------------: | ----------------: |
+|                    4 |         168,5 ms |          152,9 ms |
+|                    8 |         206,6 ms |          176,3 ms |
+|                   12 |         388,7 ms |          303,3 ms |
+|                   16 |         729,4 ms |          289,6 ms |
+|                   20 |       1.490,0 ms |          351,0 ms |
+|                   24 |       2.970,2 ms |          479,5 ms |
+|                   28 |       5.077,7 ms |          452,1 ms |
+
+Minh chứng: [Starter ramp CSV](../results/before/ramp.csv) và [Improved ramp CSV](../results/ramp.csv).
+
+Improved Policy có điểm đầu gối xuất hiện sớm hơn Starter Policy. Tại bậc 8 req/s, Improved Policy xử lý thành công 37/38 request, và cả 37 request thành công đều đáp ứng ngưỡng TTFT 800 ms. Tuy nhiên, một request thất bại làm Good Rate giảm xuống 97,37%, thấp hơn mục tiêu 99%, mặc dù p95 TTFT chỉ là 176,3 ms.
+
+Đối với Starter Policy, tại bậc 16 req/s, toàn bộ 105 request đều trả HTTP 200 nhưng có hai request vượt ngưỡng TTFT 800 ms, khiến Good Rate giảm xuống 98,10%, mặc dù p95 TTFT vẫn là 729,4 ms.
+
+Sự khác biệt này xuất phát từ việc Good Rate được tính trên toàn bộ request, trong khi p95 TTFT chỉ được tính trên các request HTTP 200.
+
+Admission Control trong Improved Policy được thiết kế để từ chối sớm request vượt quota hoặc ngưỡng concurrency nhằm bảo vệ hệ thống. Tuy nhiên, ramp benchmark chỉ lưu số liệu tổng hợp, không xuất request logs hoặc spans, nên không thể xác định chính xác các request thất bại đến từ Token Bucket, Load Shedding hay provider.
+
+Khi offered load tăng cao, Starter Policy xảy ra hiện tượng Goodput collapse: Goodput giảm từ 17,17 req/s tại bậc 16 req/s xuống còn 3,00 req/s tại bậc 28 req/s.
+
+Ngược lại, Improved Policy duy trì p95 TTFT dưới 800 ms trong tất cả các bậc tải đã đo. Tại bậc 28 req/s:
+
+- Goodput tăng từ 3,00 req/s lên 16,83 req/s, tương đương 5,61 lần so với Starter.
+- Good Rate tăng từ 10,17% lên 57,06%.
+- p95 TTFT giảm từ 5.077,7 ms xuống 452,1 ms.
+
+Minh chứng: [Starter ramp CSV](../results/before/ramp.csv) và [Improved ramp CSV](../results/ramp.csv).
+
+Đối chiếu ngưỡng định lượng R4:
+
+`Goodput tại 28 req/s / Maximum Goodput`
+
+`= 16,83 / 16,83 × 100% = 100%`
+
+Kết quả đạt yêu cầu tối thiểu 80% của R4.
+
+Minh chứng:
+
+- [Improved ramp CSV](../results/ramp.csv).
+- [Improved ramp metadata](../results/ramp_meta.json).
+- [Rubric R4](../RUBRIC.md#L11).
+
+Kết luận: Improved Policy không làm tăng điểm đầu gối theo định nghĩa SLO của harness, nhưng duy trì Goodput tốt hơn và hạn chế sự gia tăng TTFT khi hệ thống quá tải. Đây là sự đánh đổi giữa tỷ lệ request thành công và khả năng duy trì chất lượng phục vụ.
+
+**D2.** Kiểm Little's law:
+
+Little's Law mô tả mối quan hệ giữa số request trung bình trong hệ thống, thông lượng và thời gian trung bình:
+
+`L = λ × W`
+
+Trong đó:
+
+- `L`: số request trung bình đang giữ provider slot.
+- `λ`: thông lượng trung bình, tính bằng request/giây.
+- `W`: thời gian giữ provider slot trung bình, tính bằng giây.
+
+Khi provider hoạt động trong điều kiện bão hòa và cả 6 processing slots được sử dụng liên tục, thông lượng có thể được ước tính:
+
+`λ ≈ 6 / W`
+
+Để xác định W từ dữ liệu thực nghiệm, thực hiện phép đo bổ sung với 30 request gửi tuần tự trực tiếp đến mock provider `main-large`. Mỗi request sinh đủ 32 output tokens và kết thúc bằng `[DONE]`.
+
+Phương pháp đo:
+
+- Bọc semaphore 6 slot của provider trong bộ nhớ, không thay đổi frozen files.
+- Sử dụng `perf_counter_ns` để đo thời gian.
+- Bắt đầu đo ngay sau khi acquire slot thành công.
+- Kết thúc đo ngay trước khi release slot.
+- Loại bỏ thời gian xếp hàng trước khi acquire slot.
+- Tính trung bình từ 30 stream hoàn tất hợp lệ.
+
+Kết quả đo thực tế:
+
+| Thống kê                  |    Giá trị |
+| ------------------------- | ---------: |
+| Provider slots            |          6 |
+| Số stream hợp lệ          |         30 |
+| Output tokens mỗi stream  |         32 |
+| Minimum slot holding time | 344,379 ms |
+| Median slot holding time  | 369,482 ms |
+| Mean slot holding time    | 373,148 ms |
+| Maximum slot holding time | 412,889 ms |
+
+Minh chứng: [Slot holding time measurement](../results/slot_holding_time.json).
+
+Thời gian giữ slot trung bình đo được:
+
+`W = 373,148 ms = 0,373148 giây`
+
+Áp dụng Little's Law:
+
+`λ ≈ 6 / 0,373148 ≈ 16,08 req/s`
+
+So sánh với Maximum Goodput thực nghiệm của Improved Policy:
+
+| Metric                                      |      Giá trị |
+| ------------------------------------------- | -----------: |
+| Capacity ước tính theo Little's Law         |  16,08 req/s |
+| Maximum Goodput thực nghiệm                 |  16,83 req/s |
+| Chênh lệch tuyệt đối                        |   0,75 req/s |
+| Chênh lệch tương đối so với Maximum Goodput | Khoảng 4,46% |
+
+Minh chứng:
+
+- [Slot holding time measurement](../results/slot_holding_time.json).
+- [Improved ramp metadata](../results/ramp_meta.json).
+
+Capacity ước tính theo Little's Law tương đối gần với Maximum Goodput thực nghiệm. Sự chênh lệch có thể xuất phát từ:
+
+- Thời gian giữ slot dao động do độ trễ mô phỏng đến token đầu tiên, lập lịch luồng và chi phí ghi stream.
+- Phép đo 30 request tuần tự không tái tạo đầy đủ sự tranh chấp tài nguyên khi nhiều provider slots hoạt động đồng thời.
+- Ramp tính Goodput bằng số request tốt chia cho cửa sổ phát tải 6 giây và có thể tính cả request hoàn thành sau cửa sổ đó. Vì vậy, Goodput đỉnh của ramp có thể cao hơn capacity duy trì được ước tính từ thời gian giữ slot trung bình.
+
+Không sử dụng TTFT làm W vì TTFT chỉ đo đến token đầu tiên và có thể bao gồm thời gian xếp hàng trước khi acquire slot. Trong khi đó, provider slot được giữ cho đến khi toàn bộ streaming hoàn thành.
+
+Kết luận: Với 6 processing slots và thời gian giữ slot trung bình 373,148 ms, Little's Law cho capacity ước tính khoảng 16,08 req/s, tương đối phù hợp với Maximum Goodput thực nghiệm 16,83 req/s. Tuy nhiên, đây không phải bằng chứng bảo đảm throughput duy trì dài hạn trong production.
+
+**D3.** Số replica cho 60 req/s và giả định:
+
+Để ước tính số replica cần thiết, sử dụng bậc offered load cao nhất đã đo mà Improved Policy vẫn đáp ứng SLO, thay vì sử dụng Maximum Goodput tại trạng thái quá tải.
+
+SLO của bài lab:
+
+- Good Rate tối thiểu: 99%.
+- p95 TTFT tối đa: 800 ms.
+
+Kết quả Improved Policy tại các bậc tải thấp:
+
+| Offered Load | Requests | Good Rate | p95 TTFT | Đạt SLO |
+| -----------: | -------: | --------: | -------: | ------- |
+|      4 req/s |       21 |      100% | 152,9 ms | Có      |
+|      8 req/s |       38 |    97,37% | 176,3 ms | Không   |
+|     12 req/s |       71 |    95,77% | 303,3 ms | Không   |
+
+Minh chứng:
+
+- [Improved ramp CSV](../results/ramp.csv).
+- [Improved ramp metadata](../results/ramp_meta.json).
+
+Bậc offered load cao nhất đã đo còn đáp ứng SLO là 4 req/s. Sử dụng giá trị này làm capacity tham chiếu của mỗi cặp gateway–provider.
+
+Công thức tính số replica:
+
+`N = ceil(Target RPS / SLO-compliant capacity per pair)`
+
+Với mục tiêu 60 req/s:
+
+`N = ceil(60 / 4) = 15`
+
+Số replica ước tính cần thiết:
+
+| Thành phần | Số replica |
+| ---------- | ---------: |
+| Gateway    |         15 |
+| Provider   |         15 |
+
+Các giả định của phép tính:
+
+- Mỗi gateway replica kết nối với một provider replica riêng.
+- Mỗi provider replica có 6 processing slots và tài nguyên tương đương môi trường benchmark.
+- Traffic được phân phối đều giữa các cặp gateway–provider.
+- Phân bố tenant và số output tokens tương tự workload đã đo.
+- Không có shared bottleneck hoặc global quota làm giới hạn tổng capacity.
+- Capacity có thể tăng gần tuyến tính theo số cặp replica.
+
+Không sử dụng Maximum Goodput 16,83 req/s để tính số replica đáp ứng SLO vì giá trị này được ghi nhận tại bậc 28 req/s, khi Good Rate chỉ đạt 57,06%, thấp hơn mục tiêu 99%.
+
+Kết quả 15 cặp gateway–provider là ước tính dựa trên bậc offered load đã đo còn đáp ứng SLO, không phải số replica tối ưu tuyệt đối.
+
+Tại bậc 4 req/s, harness thực tế phát 21 request trong cửa sổ 6 giây và ghi nhận Goodput 3,50 req/s. Do đó, chưa thể khẳng định mỗi cặp có thể duy trì ổn định 4 req/s trong thời gian dài.
+
+Nếu gateway và provider được scale độc lập, cần đo capacity riêng của từng lớp để xác định số replica tương ứng. Benchmark hiện tại chỉ đánh giá năng lực của hệ thống tích hợp gateway–provider, chưa đủ dữ liệu để xác định capacity độc lập của gateway.
+
+Minh chứng: [Improved ramp CSV](../results/ramp.csv) và [Improved ramp metadata](../results/ramp_meta.json).
 
 ## Phần E: Cảnh báo, runbook, postmortem
 

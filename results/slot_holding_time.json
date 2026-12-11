@@ -1,0 +1,71 @@
+{
+  "measurement": {
+    "method": "Wrap the existing main-large semaphore in memory. Start perf_counter_ns immediately after acquire returns; stop immediately before release.",
+    "timed_region": "Provider work inside the slot, including first-token sleep, token sleeps, SSE writes and flushes. Excludes semaphore wait and client or gateway time outside that region.",
+    "sample_validation": "One timing per HTTP 200 response with exactly 32 ordered token events and a final [DONE]. Provider requests and ok counters both equal the sample count.",
+    "clock": "time.perf_counter_ns",
+    "recorded_at": "2026-12-11T19:41:03+07:00"
+  },
+  "configuration": {
+    "provider": "vlab/provider.py",
+    "model": "main-large",
+    "slots": 6,
+    "max_output_tokens": 32,
+    "prompt_source": "lab.py PROMPT",
+    "provider_seed": 25,
+    "chaos": "default (disabled)",
+    "client": "direct loopback HTTP, no gateway",
+    "client_concurrency": 1,
+    "python": "3.14.8"
+  },
+  "valid_samples": 30,
+  "slot_holding_times_ns": [
+    410219400,
+    406096300,
+    411096100,
+    372084900,
+    395943300,
+    401373900,
+    358683400,
+    351629200,
+    349872400,
+    357903500,
+    351067700,
+    356295700,
+    355906000,
+    373776700,
+    379860100,
+    347023400,
+    345696200,
+    388500900,
+    356795000,
+    347539400,
+    392260900,
+    362584000,
+    367368400,
+    387659900,
+    363352500,
+    390461400,
+    412889100,
+    371595600,
+    384529300,
+    344378600
+  ],
+  "statistics": {
+    "mean_ms": 373.1481066666667,
+    "mean_seconds": 0.3731481066666667,
+    "min_ms": 344.3786,
+    "median_ms": 369.482,
+    "max_ms": 412.8891,
+    "capacity_formula": "slots / mean_seconds",
+    "capacity_rps": 16.079406253988584
+  },
+  "ramp_comparison": {
+    "source": "results/ramp_meta.json",
+    "max_goodput_rps": 16.83,
+    "absolute_difference_rps": 0.7505937460114147,
+    "capacity_minus_goodput_rps": -0.7505937460114147,
+    "capacity_minus_goodput_percent": -4.459855888362536,
+    "percent_denominator": "max_goodput_rps"
+  }
+}
