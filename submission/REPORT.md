@@ -54,15 +54,15 @@ Với 137 mẫu TTFT hợp lệ:
 
 Kết quả kiểm chứng từ [log request gốc](../results/baseline.requests.jsonl) và [kết quả tổng hợp](../results/baseline.json). p95 tự tính là `ttft_sorted[index]`. Sai lệch là `abs(p95_tự_tính - p95_baseline)`.
 
-| Chỉ số                                 |  Kết quả |
-| -------------------------------------- | -------: |
-| Tổng số request                        |      137 |
-| Số mẫu TTFT hợp lệ                     |      137 |
-| P95 index (zero-based)                 |      130 |
-| p95 TTFT tự tính                       | 191.5 ms |
+| Chỉ số                                                           |  Kết quả |
+| ---------------------------------------------------------------- | -------: |
+| Tổng số request                                                  |      137 |
+| Số mẫu TTFT hợp lệ                                               |      137 |
+| P95 index (zero-based)                                           |      130 |
+| p95 TTFT tự tính                                                 | 191.5 ms |
 | p95 TTFT trong [results/baseline.json](../results/baseline.json) | 191.5 ms |
-| Sai lệch                               |   0.0 ms |
-| Verification                           |     PASS |
+| Sai lệch                                                         |   0.0 ms |
+| Verification                                                     |     PASS |
 
 Kết luận: p95 TTFT tính lại từ [log request gốc](../results/baseline.requests.jsonl) khớp hoàn toàn với giá trị trong [baseline.json](../results/baseline.json), xác nhận tính nhất quán của metric tổng hợp theo phương pháp tính percentile đã sử dụng.
 
@@ -86,22 +86,269 @@ Kết luận: Với Availability SLO 99%, hệ thống được phép có tối 
 
 **B1.** Bảng trước/sau theo từng hook:
 
-| Thay đổi                              | errors: success / p95 / amp | outage: success / p95 / amp | ratelimit: success / p95 / amp |
-| ------------------------------------- | --------------------------- | --------------------------- | ------------------------------ |
-| starter (`results/before/chaos.json`) | _(điền)_                    | _(điền)_                    | _(điền)_                       |
-| _(điền)_                              | _(điền)_                    | _(điền)_                    | _(điền)_                       |
+Mỗi ô thể hiện Success Rate / p95 TTFT / Amplification.
 
-**B2.** Status được retry và lý do: _(điền)_
+| Thay đổi policy                                                                  | `errors`                   | `outage`                 | `ratelimit`                  |
+| -------------------------------------------------------------------------------- | -------------------------- | ------------------------ | ---------------------------- |
+| Starter ([evidence](../results/before/chaos.json))                               | 76,81% / 163,2 ms / 1,000× | 0% / N/A / 1,000×        | 85,19% / 198,3 ms / 1,000×   |
+| `is_retryable` ([evidence](../results/retryable/chaos.json))                     | 76,81% / 155,0 ms / 1,000× | 0% / N/A / 1,000×        | 85,19% / 179,8 ms / 1,000×   |
+| `backoff_delay` ([evidence](../results/backoff/chaos.json))                      | 76,81% / 157,2 ms / 1,000× | 0% / N/A / 1,000×        | 85,19% / 167,6 ms / 1,000×   |
+| `CircuitBreaker` ([evidence](../results/circuit-breaker/chaos.json))             | 76,81% / 161,0 ms / 1,000× | 0% / N/A / 0,130×        | 85,19% / 169,4 ms / 1,000×   |
+| `max_attempts = 2` ([evidence](../results/max-attempts/chaos.json))              | 94,20% / 197,7 ms / 1,232× | 0% / N/A / 0,203×        | 88,89% / 1.134,4 ms / 1,198× |
+| `fallback_model = "fallback-small"` ([evidence](../results/fallback/chaos.json)) | 100% / 162,5 ms / 1,290×   | 100% / 90,9 ms / 1,203×  | 88,89% / 1.126,7 ms / 1,284× |
+| Loại `429` khỏi retry allowlist ([evidence](../results/no-retry-429/chaos.json)) | 100% / 169,2 ms / 1,290×   | 100% / 105,7 ms / 1,203× | 85,19% / 178,5 ms / 1,074×   |
 
-**B3.** Đánh đổi `retry-after` với TTFT ở `ratelimit`: _(điền)_
+Nhận xét:
+
+- `is_retryable` và `backoff_delay` chưa tạo ra tác động thực tế trong hai lượt đo đầu vì `max_attempts = 1`, nên gateway chưa thực hiện retry. Chênh lệch TTFT giữa các lượt đo không thể quy trực tiếp cho hai thay đổi này.
+- Circuit Breaker với ngưỡng 5 lỗi liên tiếp và cooldown 2 giây giúp giảm số lượt gọi provider trong `outage` từ 69 xuống 9, tương đương 86,96%, và giảm amplification từ 1,000× xuống 0,130×. Success Rate vẫn bằng 0% do chưa có fallback. Nguồn: [Starter](../results/before/chaos.json), [Circuit Breaker](../results/circuit-breaker/chaos.json).
+- `max_attempts = 2` cho phép một lượt gọi ban đầu và tối đa một lượt retry trên mỗi model. Trong `errors`, Success Rate tăng từ 76,81% lên 94,20%, trong khi p95 TTFT tăng từ 161,0 ms lên 197,7 ms, vẫn dưới ngưỡng 800 ms. Nguồn: [Circuit Breaker](../results/circuit-breaker/chaos.json), [Max Attempts](../results/max-attempts/chaos.json).
+- Fallback sang `fallback-small` giúp Success Rate của cả `errors` và `outage` đạt 100%. Trong `outage`, breaker hạn chế gọi primary đang gặp sự cố, còn fallback duy trì khả năng phục vụ. Nguồn: [Fallback](../results/fallback/chaos.json).
+- Cấu hình cuối cùng loại HTTP 429 khỏi retry allowlist, giúp giảm p95 TTFT trong `ratelimit` xuống 178,5 ms, đồng thời duy trì Success Rate 100% trong `errors` và `outage`. Nguồn: [No Retry 429](../results/no-retry-429/chaos.json).
+
+Cấu hình policy cuối cùng:
+
+- Primary model: `main-large`.
+- Fallback model: `fallback-small`.
+- Maximum attempts: 2 lượt trên mỗi model.
+- Exponential backoff với full jitter: base delay 50 ms, jitter cap 200 ms.
+- Circuit Breaker failure threshold: 5 lỗi liên tiếp.
+- Circuit Breaker cooldown: 2 giây.
+- Retryable statuses: 408, 500, 502, 503, 504.
+
+Base delay 50 ms giúp giãn các lượt retry sớm, trong khi jitter cap 200 ms giới hạn thời gian chờ do policy tự chọn. Hook vẫn ưu tiên Retry-After khi được cung cấp, nhưng không thể bảo đảm deadline TTFT vì không có thông tin về thời gian đã trôi qua hoặc ngân sách thời gian còn lại.
+
+Ngưỡng breaker 5 lỗi và cooldown 2 giây được giữ nguyên vì kết quả thực nghiệm cho thấy breaker có thể giảm đáng kể số lượt gọi upstream trong outage. Giới hạn hai attempts giúp cải thiện khả năng phục hồi lỗi tạm thời mà vẫn kiểm soát amplification. Fallback được sử dụng để duy trì availability khi primary không thể phục vụ.
+
+Đối chiếu cấu hình cuối với R2:
+
+| Tiêu chí             | Yêu cầu | Kết quả |
+| -------------------- | ------: | ------: |
+| Errors Success Rate  |   ≥ 97% |    100% |
+| Outage Success Rate  |   ≥ 95% |    100% |
+| Errors Amplification |  ≤ 1,6× |  1,290× |
+| Outage Amplification |  ≤ 1,6× |  1,203× |
+
+Cấu hình cuối đáp ứng toàn bộ ngưỡng định lượng của R2 trong lượt đo. Nguồn: [Final Policy Evidence](../results/no-retry-429/chaos.json).
+
+**B2.** Status được retry và lý do:
+
+Policy cuối cùng sử dụng allowlist gồm các HTTP status có khả năng là lỗi tạm thời.
+
+| HTTP status                 | Retry | Lý do                                                                       |
+| --------------------------- | ----- | --------------------------------------------------------------------------- |
+| 408 — Request Timeout       | Có    | Lỗi timeout có thể chỉ xảy ra tạm thời.                                     |
+| 500 — Internal Server Error | Có    | Lỗi xử lý phía server có thể phục hồi ở lần thử tiếp theo.                  |
+| 502 — Bad Gateway           | Có    | Lỗi giao tiếp với upstream có thể chỉ xảy ra tạm thời.                      |
+| 503 — Service Unavailable   | Có    | Upstream có thể tạm thời không khả dụng hoặc quá tải.                       |
+| 504 — Gateway Timeout       | Có    | Upstream có thể phản hồi thành công ở lần thử tiếp theo.                    |
+| 400 — Bad Request           | Không | Gửi lại cùng payload thường lặp lại lỗi request.                            |
+| 401 — Unauthorized          | Không | Retry với cùng thông tin xác thực thường không giải quyết được lỗi.         |
+| 403 — Forbidden             | Không | Retry không làm thay đổi quyền truy cập.                                    |
+| 404 — Not Found             | Không | Retry cùng yêu cầu thường không khắc phục được tài nguyên không tồn tại.    |
+| 429 — Too Many Requests     | Không | Retry-After từ 1 giây đã vượt ngưỡng TTFT 800 ms chỉ riêng ở thời gian chờ. |
+
+HTTP 429 ban đầu được đưa vào retry allowlist, nhưng sau khi đo thực nghiệm, status này được loại bỏ để ưu tiên latency SLO và Good Rate.
+
+Việc không retry HTTP 429 chỉ áp dụng cho các lượt thử tiếp theo trên cùng model. Theo contract của gateway, hệ thống vẫn có thể chuyển sang fallback sau khi primary trả HTTP 429.
+
+Nguồn minh chứng cho quyết định loại HTTP 429:
+[Fallback](../results/fallback/chaos.json) và
+[No Retry 429](../results/no-retry-429/chaos.json).
+
+**B3.** Đánh đổi `retry-after` với TTFT ở `ratelimit`:
+
+So sánh cấu hình có retry HTTP 429 với cấu hình cuối cùng không retry HTTP 429:
+
+| Metric         | Có retry 429 (Fallback) | Không retry 429 |             Thay đổi |
+| -------------- | ----------------------: | --------------: | -------------------: |
+| Requests       |                      81 |              81 |                    0 |
+| Success Rate   |                  88,89% |          85,19% | -3,70 điểm phần trăm |
+| Good Rate      |                  81,48% |          85,19% | +3,71 điểm phần trăm |
+| p95 TTFT       |              1.126,7 ms |        178,5 ms |            -948,2 ms |
+| Provider Calls |                     104 |              87 |                  -17 |
+| Amplification  |                  1,284× |          1,074× |              -0,210× |
+| HTTP 200       |                      72 |              69 |                   -3 |
+| HTTP 429       |                       9 |              12 |                   +3 |
+
+Nguồn:
+
+- [Có retry 429](../results/fallback/chaos.json).
+- [Không retry 429](../results/no-retry-429/chaos.json).
+
+Khi retry HTTP 429, gateway thực hiện backoff dựa trên Retry-After do provider trả về. Với Retry-After từ 1 giây, riêng thời gian chờ đã vượt ngưỡng TTFT 800 ms. Kết quả thực nghiệm cho thấy cấu hình có retry 429 đạt Success Rate cao hơn, nhưng p95 TTFT tăng lên 1.126,7 ms và Good Rate giảm xuống 81,48%.
+
+Trong lượt đo có retry 429, có 72 request thành công, nhưng chỉ 66 request thành công trong ngưỡng TTFT 800 ms. Sáu request thành công sau retry đều vượt ngưỡng này.
+
+Nguồn: [Fallback request logs](../results/fallback/chaos-ratelimit.requests.jsonl).
+
+Sau khi loại HTTP 429 khỏi retry allowlist, p95 TTFT giảm 948,2 ms xuống còn 178,5 ms, Good Rate tăng 3,71 điểm phần trăm và số lượt gọi provider giảm từ 104 xuống 87.
+
+Cấu hình này chấp nhận giảm ba request thành công và tăng ba phản hồi HTTP 429, nhưng số request vừa thành công vừa đạt ngưỡng TTFT tăng từ 66 lên 69.
+
+Gateway vẫn có thể chuyển sang fallback sau HTTP 429. Log ghi nhận sáu request kết thúc bằng HTTP 429 sau hai lượt gọi provider. Fallback share bằng 0% vì không có request nào thành công qua fallback trong kịch bản này. Primary và fallback sử dụng chung hạn mức theo API key, nên chuyển model không giải quyết được giới hạn lưu lượng chung.
+
+Nguồn:
+
+- [No Retry 429 request logs](../results/no-retry-429/chaos-ratelimit.requests.jsonl).
+- [No Retry 429 spans](../results/no-retry-429/chaos-ratelimit.spans.jsonl).
+
+Quyết định cuối cùng: không retry HTTP 429 trên cùng model, giữ `max_attempts = 2` và fallback `fallback-small`. Lựa chọn này ưu tiên Good Rate, latency SLO và hạn chế tải bổ sung lên upstream, chấp nhận giảm Success Rate trong kịch bản ratelimit.
+
+Cấu hình cuối vẫn duy trì Success Rate 100% trong cả errors và outage, đồng thời đáp ứng toàn bộ ngưỡng định lượng R2.
+
+Nguồn: [Final Policy Evidence](../results/no-retry-429/chaos.json).
 
 ## Phần C: Công bằng giữa tenant và load shedding
 
-**C1.** Cách chọn `tenant_rate_per_s`, `tenant_burst`: _(điền)_
+**C1.** Cách chọn `tenant_rate_per_s`, `tenant_burst`:
 
-**C2.** 503 sớm so với xếp hàng, số `shop`/`noisy` trước và sau: _(điền)_
+Provider có 6 processing slots, mỗi slot được giữ từ khi bắt đầu xử lý request đến khi hoàn thành streaming. Với TTFT danh nghĩa 120 ms, TPOT danh nghĩa 8 ms và 32 output tokens, thời gian giữ một slot được ước tính:
 
-**C3.** Token bucket khi có nhiều replica và bản production: _(điền)_
+`T_slot = 120 + (32 - 1) × 8 = 368 ms = 0,368 giây`
+
+Capacity lý tưởng của provider:
+
+`Capacity = 6 / 0,368 ≈ 16,3 req/s`
+
+Capacity vận hành ước tính của bài lab là khoảng 15 req/s. Trong fairness workload, tenant `shop` gửi 5 req/s và tenant `noisy` gửi 30 req/s, tạo tổng offered load 35 req/s, vượt khả năng phục vụ của hệ thống.
+
+Nguồn: [Provider implementation](../vlab/provider.py#L165) và [Fairness workload](../lab.py#L221).
+
+Cấu hình admission control được lựa chọn:
+
+| Tham số             |   Giá trị |
+| ------------------- | --------: |
+| `tenant_rate_per_s` | 6,0 req/s |
+| `tenant_burst`      |         3 |
+| `max_inflight`      |        12 |
+
+Lý do lựa chọn:
+
+- `tenant_rate_per_s = 6.0`: cao hơn lưu lượng trung bình 5 req/s của `shop`, tạo khoảng dự phòng 1 req/s. Khi cả hai tenant sử dụng hết quota, tổng lưu lượng là 12 req/s, tương đương khoảng 80% capacity vận hành ước tính. Điều này giúp hạn chế `noisy` chiếm dụng tài nguyên chung.
+- `tenant_burst = 3`: cho phép mỗi tenant gửi tối đa ba request liên tiếp từ bucket đầy, giúp hấp thụ các đợt tăng tải ngắn mà không tạo hàng đợi quá lớn.
+- `max_inflight = 12`: với 6 processing slots, ngưỡng này tương ứng khoảng 6 request đang được phục vụ và 6 request đang chờ trong mô hình đơn giản. Đây là lớp bảo vệ bổ sung nhằm hạn chế số request đang xử lý tại gateway. Tuy nhiên, `inflight` còn bao gồm thời gian chờ retry và fallback, nên cấu hình này không bảo đảm tuyệt đối TTFT.
+
+Token Bucket được triển khai riêng cho từng tenant, khởi tạo đầy, nạp token dựa trên thời gian đã trôi qua bằng monotonic clock và giới hạn số token tối đa bằng burst. Mỗi request được bucket chấp nhận tiêu thụ một token. `threading.Lock` bảo đảm quá trình refill, kiểm tra và trừ token được thực hiện nguyên tử giữa các thread sử dụng cùng bucket.
+
+Kết quả thực nghiệm sau khi triển khai Token Bucket cho thấy `shop.good_rate` đạt 100% và p95 TTFT đạt 176,8 ms. Sau khi bổ sung Load Shedding, `shop.good_rate` vẫn đạt 100%, đáp ứng ngưỡng R3 yêu cầu tối thiểu 90%.
+
+Minh chứng:
+
+- [Token Bucket benchmark](../results/token-bucket/fairness.json).
+- [Load Shedding benchmark](../results/load-shedding/fairness.json).
+- [Policy implementation](policy.py).
+
+**C2.** 503 sớm so với xếp hàng, số `shop`/`noisy` trước và sau:
+
+Kết quả thực nghiệm qua ba giai đoạn:
+
+| Lượt đo       | Tenant  | Requests | Success Rate | Good Rate |   p95 TTFT |
+| ------------- | ------- | -------: | -----------: | --------: | ---------: |
+| Before        | `shop`  |       36 |         100% |    11,11% | 9.860,2 ms |
+| Before        | `noisy` |      305 |       90,82% |     6,23% | 9.779,9 ms |
+| Token Bucket  | `shop`  |       36 |         100% |      100% |   176,8 ms |
+| Token Bucket  | `noisy` |      305 |       20,33% |    20,33% |   158,0 ms |
+| Load Shedding | `shop`  |       36 |         100% |      100% |   179,2 ms |
+| Load Shedding | `noisy` |      305 |       20,33% |    20,33% |   156,1 ms |
+
+Nguồn số liệu:
+
+- [Before](../results/before/fairness.json).
+- [Token Bucket](../results/token-bucket/fairness.json).
+- [Load Shedding](../results/load-shedding/fairness.json).
+
+So sánh trước khi triển khai admission control và cấu hình cuối cùng:
+
+| Metric          |     Before |    After |              Thay đổi |
+| --------------- | ---------: | -------: | --------------------: |
+| Shop Good Rate  |     11,11% |     100% | +88,89 điểm phần trăm |
+| Shop p95 TTFT   | 9.860,2 ms | 179,2 ms |           -9.681,0 ms |
+| Noisy Good Rate |      6,23% |   20,33% | +14,10 điểm phần trăm |
+| Noisy p95 TTFT  | 9.779,9 ms | 156,1 ms |           -9.623,8 ms |
+
+Trước khi triển khai admission control, mặc dù toàn bộ 36 request của `shop` đều thành công, chỉ có 4 request đáp ứng ngưỡng TTFT 800 ms. Lưu lượng lớn từ `noisy` gây cạnh tranh tài nguyên và làm tăng thời gian chờ trong hàng đợi, ảnh hưởng đến chất lượng phục vụ của cả hai tenant.
+
+Sau khi triển khai Token Bucket, gateway từ chối 243/305 request của `noisy`, tương đương 79,67%, bằng HTTP 429 với `reason=tenant_rate_limit` và `attempts=0`. Những request này bị từ chối trước khi gọi provider, giúp giảm tải upstream. Toàn bộ 36 request của `shop` đều thành công trong ngưỡng TTFT 800 ms.
+
+Số request bị từ chối tại gateway:
+
+| Lượt đo       | Gateway rate limit (429) | Load shedding (503) |
+| ------------- | -----------------------: | ------------------: |
+| Before        |                        0 |                   0 |
+| Token Bucket  |                      243 |                   0 |
+| Load Shedding |                      243 |                   0 |
+
+Minh chứng:
+
+- [Before request logs](../results/before/fairness.requests.jsonl).
+- [Token Bucket request logs](../results/token-bucket/fairness.requests.jsonl).
+- [Load Shedding request logs](../results/load-shedding/fairness.requests.jsonl).
+
+Load Shedding được triển khai bằng điều kiện:
+
+`inflight >= CONFIG["max_inflight"]`
+
+Khi số request đang xử lý đạt ngưỡng 12, gateway từ chối request mới bằng HTTP 503 với `reason=shed` và `attempts=0`, thay vì tiếp tục đưa request vào hàng đợi.
+
+Trả HTTP 503 sớm giúp hạn chế hàng đợi tăng không kiểm soát, bảo vệ tài nguyên hệ thống và giảm nguy cơ các request đã được tiếp nhận phải chờ quá ngưỡng TTFT 800 ms. Cơ chế này chấp nhận từ chối một phần request mới để duy trì chất lượng phục vụ cho các request đang xử lý.
+
+Kiểm thử có kiểm soát xác nhận gateway trả HTTP 503 tại ngưỡng concurrency, không gọi provider đối với request bị shed và tiếp tục nhận request khi `inflight` giảm.
+
+Tuy nhiên, trong fairness benchmark cuối cùng không phát sinh HTTP 503 vì Token Bucket đã kiểm soát hiệu quả tải đầu vào. Do đó, sự cải thiện Good Rate và TTFT chủ yếu đến từ Token Bucket; không thể quy chênh lệch TTFT giữa hai lượt đo cuối cho Load Shedding.
+
+Ngoài ra, frozen gateway thực hiện kiểm tra và tăng `inflight` trong hai critical sections riêng biệt. Vì vậy, khi nhiều request đến đồng thời, số request thực tế có thể vượt ngưỡng cấu hình. Trong production, có thể sử dụng atomic check-and-increment hoặc semaphore để bảo đảm giới hạn concurrency chặt chẽ hơn.
+
+Kết luận: cấu hình cuối cùng bảo vệ hiệu quả tenant `shop`, với Good Rate tăng từ 11,11% lên 100% và p95 TTFT giảm từ 9.860,2 ms xuống 179,2 ms. Tenant `noisy` cũng có Good Rate tăng từ 6,23% lên 20,33%, mặc dù phần lớn request vượt quota bị từ chối. Kết quả đáp ứng ngưỡng định lượng R3 là `shop.good_rate >= 90%`.
+
+Minh chứng: [Final fairness benchmark](../results/load-shedding/fairness.json).
+
+**C3.** Token bucket khi có nhiều replica và bản production:
+
+Token Bucket hiện tại được lưu trong bộ nhớ của từng gateway instance. Khi triển khai nhiều replica, mỗi replica duy trì một bucket độc lập cho cùng một tenant.
+
+Với cấu hình hiện tại:
+
+- Rate trên mỗi replica: 6 req/s.
+- Burst trên mỗi replica: 3 request.
+- Số replica giả định: 3.
+
+Nếu request của cùng một tenant được phân phối qua cả ba replica, tenant có thể sử dụng quota tổng cộng lên tới:
+
+`Global rate = 3 × 6 = 18 req/s`
+
+`Global burst = 3 × 3 = 9 request`
+
+Như vậy, quota thực tế có thể tăng gấp ba lần so với cấu hình mong muốn. Đây là giới hạn của local in-memory Token Bucket trong hệ thống phân tán.
+
+Các giá trị trên được tính toán lý thuyết dựa trên [cấu hình policy hiện tại](policy.py), không phải kết quả benchmark trên ba replica.
+
+Trong production, có thể sử dụng Redis làm shared state để quản lý Token Bucket chung cho từng tenant. Tất cả gateway replica truy cập cùng một Redis key tương ứng với tenant, lưu trữ số token hiện tại và thời điểm refill gần nhất.
+
+Sử dụng Lua script để thực hiện nguyên tử các thao tác:
+
+1. Đọc số token hiện tại và thời điểm refill gần nhất.
+2. Tính thời gian đã trôi qua dựa trên nguồn thời gian thống nhất.
+3. Nạp thêm token theo rate và giới hạn số token tối đa bằng burst.
+4. Kiểm tra bucket có đủ token để chấp nhận request hay không.
+5. Trừ token nếu request được chấp nhận.
+6. Cập nhật trạng thái bucket và trả về kết quả allow hoặc reject.
+
+Việc thực hiện toàn bộ quá trình trong một Lua script giúp tránh race condition khi nhiều replica đồng thời kiểm tra và tiêu thụ quota của cùng một tenant.
+
+Đối với hệ thống AI, chỉ giới hạn theo số request là chưa đủ vì mỗi request có thể tiêu thụ lượng tài nguyên inference khác nhau. Do đó, cần kết hợp các loại quota:
+
+- RPM (Requests Per Minute): giới hạn số request mỗi phút.
+- ITPM (Input Tokens Per Minute): giới hạn số token đầu vào mỗi phút.
+- OTPM (Output Tokens Per Minute): giới hạn số token đầu ra mỗi phút.
+
+Khi tiếp nhận request, gateway xác định số input tokens và dự trữ ngân sách output tokens dựa trên giới hạn sinh token của request. Nếu không đủ quota, request bị từ chối trước khi gọi provider.
+
+Sau khi streaming hoàn thành, gateway đối soát với số output tokens thực tế để hoàn trả phần ngân sách chưa sử dụng hoặc điều chỉnh quota tương ứng.
+
+Các thao tác kiểm tra, dự trữ và đối soát quota cần bảo đảm tính nguyên tử và idempotency để tránh trừ hoặc hoàn trả quota nhiều lần.
+
+Giải pháp Redis kết hợp Lua và token-based quota giúp duy trì giới hạn lưu lượng nhất quán giữa các replica, bảo đảm công bằng giữa các tenant và phản ánh chính xác hơn mức tiêu thụ tài nguyên của hệ thống AI.
 
 ## Phần D: Capacity, đầu gối, Little's law
 
